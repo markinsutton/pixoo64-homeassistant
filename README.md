@@ -9,7 +9,7 @@
 ![HACS optional custom repository](https://img.shields.io/badge/HACS-Optional%20custom%20repository-orange)
 [![Donate](https://img.shields.io/badge/donate-Coffee-yellow.svg)](https://www.buymeacoffee.com/gickowtf)
 ![python badge](https://img.shields.io/badge/Made%20with-Python-orange)
-![last commit](https://img.shields.io/github/last-commit/markinsutton/pixoo-homeassistant?color=red)
+![last commit](https://img.shields.io/github/last-commit/markinsutton/pixoo64-homeassistant?color=red)
 
   
   
@@ -20,25 +20,25 @@ Custom component for easy use of a Pixoo64 within Home Assistant. With this inte
 
 ## Independent development & installation
 
-**Pixoo 64 Enhanced** is independently maintained at [markinsutton/pixoo-homeassistant](https://github.com/markinsutton/pixoo-homeassistant), forked from [gickowtf/pixoo-homeassistant](https://github.com/gickowtf/pixoo-homeassistant). The original project and its contributors are credited under the existing MIT licence.
+**Pixoo 64 Enhanced** is independently maintained at [markinsutton/pixoo64-homeassistant](https://github.com/markinsutton/pixoo64-homeassistant), derived from the previous fork and the original [gickowtf/pixoo-homeassistant](https://github.com/gickowtf/pixoo-homeassistant). The original project and its contributors are credited under the existing MIT licence.
 
-This fork will not be submitted to the HACS default repository list or a marketplace. GitHub is the source of development, releases, and issue tracking. HACS support is optional; the HACS workflow is an installation compatibility check, not a request for listing or publication.
+This independent repository will not be submitted to the HACS default repository list or a marketplace. GitHub is the source of development, releases, and issue tracking. HACS support is optional; the HACS workflow is an installation compatibility check, not a request for listing or publication.
 
 **Release status:** development and validation are in progress. A passing CI run alone is not a guarantee of physical-device or current Home Assistant compatibility. Do not install a development branch on a production system just because CI is green.
 
 ### Manual installation (no HACS required)
 
 1. Back up Home Assistant, including the existing `custom_components/divoom_pixoo` directory and configuration.
-2. Download a tested release from [this fork's GitHub releases](https://github.com/markinsutton/pixoo-homeassistant/releases). Copy the entire `custom_components/divoom_pixoo` directory into the Home Assistant configuration directory, replacing the previous component files rather than mixing versions.
+2. Download a tested release from [this repository’s GitHub releases](https://github.com/markinsutton/pixoo64-homeassistant/releases). Copy the entire `custom_components/divoom_pixoo` directory into the Home Assistant configuration directory, replacing the previous component files rather than mixing versions.
 3. If the original integration was installed using HACS, stop it from managing or overwriting those same files before installing manually. Do not remove your Home Assistant integration entry or entities just to switch code sources.
 4. Restart Home Assistant after backing up and validating the configuration. Existing configured devices should remain in place because the integration domain is unchanged; verify their entities and automations afterwards.
 5. For a new installation, add **Divoom Pixoo 64** in Settings → Devices & services and select a discovered device or enter its IP manually.
 
 ### Optional HACS installation
 
-Once a tested fork release is published, add `https://github.com/markinsutton/pixoo-homeassistant` as an **Integration** custom repository in HACS. A marketplace listing is not required.
+Once a tested release is published, add `https://github.com/markinsutton/pixoo64-homeassistant` as an **Integration** custom repository in HACS. A marketplace listing is not required.
 
-Use only one installation source for the `divoom_pixoo` domain. Do not install both upstream and the fork side by side or allow upstream HACS updates to overwrite our files. Back up first and preserve the existing integration configuration.
+Use only one installation source for the `divoom_pixoo` domain. Do not install both upstream and this integration side by side or allow upstream HACS updates to overwrite our files. Back up first and preserve the existing integration configuration. If migrating from `markinsutton/pixoo-homeassistant`, remove the old HACS repository as an installation source (not the configured Home Assistant device), then install this repository and restart. Never run two installations for the same domain.
 
 ### Development and release policy
 
@@ -48,11 +48,13 @@ Use only one installation source for the `divoom_pixoo` domain. Do not install b
 - Publish versioned GitHub releases with release notes and rollback guidance; retain upstream attribution and the licence.
 - Keep household-specific configurations, IP addresses, credentials and private sensor data out of this public repository.
 
-## Graphical page editor (development preview for 1.25.0-beta.2)
+## Graphical page editor (beta 3)
 
-After installing a build that includes the editor, administrators can open **Pixoo Editor** in the Home Assistant sidebar. Select a Pixoo device, add or reorder clock and graphic pages, drag text and rectangles in a 64×64 preview, adjust duration, enabled state, font and RGB colour, and insert an entity state into a text component. Changes remain drafts until **Save**; the editor refuses a stale save if another configuration edit occurred.
+After installing the beta and restarting Home Assistant, administrators can open the graphical editor from the Divoom Pixoo integration in **Settings → Devices & services** (or visit `/pixoo-editor` directly). The editor does not add a sidebar item. Select a configured display, then create, name, duplicate and reorder pages, adjust duration, and edit text, rectangles, local images, progress bars and semicircular gauges. Graphic previews use the device's actual font renderer and live Home Assistant templates; no preview traffic is sent to the physical display. Built-in clocks are illustrative and advanced or external image elements may be omitted from the preview.
 
-Existing pages, advanced components and templates are preserved unless explicitly removed. Advanced page types can be reordered but are edited using the existing integration options/YAML. The preview approximates the device fonts and clock design; exact physical rendering and advanced templates must be checked on the device. The editor runs locally, with no CDN or extra service, and is restricted to Home Assistant administrators.
+Import images locally (converted to embedded PNGs at up to 64 × 64 pixels); set widget values to a number or a Home Assistant template, with minimum/maximum and colours. A pixel grid, text alignment, undo/redo and JSON design import/export support editing. Imported advanced components must already be part of the current saved configuration. Changes remain local until **Save** is pressed. Saving updates only page options and checks for conflicting edits. **Show saved page** sends the selected saved page to the display and returns to normal rotation afterward; save changes first.
+
+Existing integration YAML remains supported. Beta 3 is a development prerelease until both automated checks and live-device testing pass.
 
 ## Configuration
 

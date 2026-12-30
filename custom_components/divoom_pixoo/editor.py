@@ -12,6 +12,7 @@ from homeassistant.core import callback
 
 from .const import DOMAIN, VERSION
 from .editor_model import revision, validate_pages
+from .editor_preview import resolve_preview, render_preview
 
 PANEL_PATH = "pixoo-editor"
 MODULE_PATH = "/api/divoom_pixoo/editor.js"
@@ -28,12 +29,12 @@ async def async_setup_editor(hass):
         hass.http.register_static_path(MODULE_PATH, path, cache_headers=False)
     websocket_api.async_register_command(hass, ws_list)
     websocket_api.async_register_command(hass, ws_save)
+    websocket_api.async_register_command(hass, ws_preview)
+    websocket_api.async_register_command(hass, ws_show)
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_PATH,
         webcomponent_name="pixoo-enhanced-editor",
-        sidebar_title="Pixoo Editor",
-        sidebar_icon="mdi:led-grid",
         module_url=f"{MODULE_PATH}?v={VERSION}",
         require_admin=True,
         config_panel_domain=DOMAIN,
@@ -85,3 +86,63 @@ def ws_save(hass, connection, msg):
     options["pages_data"] = deepcopy(msg["pages"])
     hass.config_entries.async_update_entry(entry, options=options)
     connection.send_result(msg["id"], {"revision": revision(options)})
+
+
+@websocket_api.websocket_command({
+    "type": "divoom_pixoo/editor/preview",
+    schema.Required("entry_id"): str,
+    schema.Required("page"): dict,
+})
+@websocket_api.async_response
+@websocket_api.require_admin
+async def ws_preview(hass, connection, msg):
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None or entry.domain != DOMAIN or entry.disabled_by is not None:
+        connection.send_error(msg["id"], "not_found", "Pixoo integration not available.")
+        return
+    page = msg["page"]
+    if str(page.get("page_type", "")).lower() not in ("custom", "components"):
+        connection.send_error(msg["id"], "unsupported", "Only graphic pages have an exact preview.")
+        return
+    try:
+        validate_pages([page], entry.options.get("pages_data", []))
+        resolved, warnings = resolve_preview(hass, page)
+        fonts = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("font_manager")
+        pixels, draw_warnings = await hass.async_add_executor_job(render_preview, resolved, fonts)
+    except (ValueError, TypeError, KeyError, AttributeError) as err:
+        connection.send_error(msg["id"], "invalid_page", str(err))
+        return
+    connection.send_result(msg["id"], {"pixels": pixels, "warnings": warnings + draw_warnings})
+
+
+@websocket_api.websocket_command({
+    "type": "divoom_pixoo/editor/show",
+    schema.Required("entry_id"): str,
+    schema.Required("revision"): str,
+    schema.Required("index"): int,
+})
+@websocket_api.async_response
+@websocket_api.require_admin
+async def ws_show(hass, connection, msg):
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None or entry.domain != DOMAIN or entry.disabled_by is not None:
+        connection.send_error(msg["id"], "not_found", "Pixoo integration not available.")
+        return
+    if msg["revision"] != revision(entry.options):
+        connection.send_error(msg["id"], "conflict", "Settings changed; reload the editor.")
+        return
+    pages = entry.options.get("pages_data") or []
+    index = msg["index"]
+    if type(index) is not int or not 0 <= index < len(pages):
+        connection.send_error(msg["id"], "invalid_page", "Select a saved page.")
+        return
+    sensor = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("sensor")
+    if sensor is None or not sensor.available:
+        connection.send_error(msg["id"], "unavailable", "Display is unavailable or still reloading.")
+        return
+    try:
+        await sensor.async_show_saved_page(index, pages)
+    except Exception:
+        connection.send_error(msg["id"], "show_failed", "Display could not show this page.")
+        return
+    connection.send_result(msg["id"], {"shown": True})

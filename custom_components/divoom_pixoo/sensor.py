@@ -20,6 +20,7 @@ from urllib3.exceptions import NewConnectionError
 from . import Pixoo
 from .pixoo64._colors import get_rgb, CSS4_COLORS, render_color
 from .const import DOMAIN, VERSION
+from .editor_widgets import draw_widget
 from .pages._pages import special_pages
 from .pixoo64 import FontManager
 from .pixoo64._font import FONT_PICO_8, FONT_GICKO, FIVE_PIX, ELEVEN_PIX, CLOCK, PIX24
@@ -84,6 +85,7 @@ class Pixoo64(Entity):
         self._attr_extra_state_attributes = {'TotalPages': len(self._pages)}
         _LOGGER.debug("All pages for %s: %s", self._pixoo.address, self._pages)
         self._update_task: None | Task = None
+        self._render_lock = asyncio.Lock()
 
     async def async_added_to_hass(self):
         # Continue with the setup
@@ -109,6 +111,10 @@ class Pixoo64(Entity):
         self._update_task = self._config_entry.async_create_background_task(self.hass, task(), "pixoo-next-page-timer")
 
     async def _async_next_page(self):
+        async with self._render_lock:
+            await self._async_next_page_locked()
+
+    async def _async_next_page_locked(self):
         if self.hass.data[DOMAIN][self._config_entry.entry_id]['available'] is False:
             _LOGGER.debug("Device is not available. Not updating.")
             self.schedule_update_ha_state()
@@ -303,6 +309,13 @@ class Pixoo64(Entity):
 
                     except TemplateError as e:
                         _LOGGER.error("Template render error: %s", e)
+                elif component["type"] in ("progress", "gauge"):
+                    try:
+                        widget = dict(component)
+                        widget["value"] = Template(str(component.get("value", 0)), self.hass).async_render(variables=rendered_variables)
+                        draw_widget(pixoo, widget)
+                    except (TemplateError, ValueError, TypeError, KeyError) as e:
+                        _LOGGER.warning("Unable to render display widget: %s", e)
                 elif component["type"] == "templatable":
                     try:
                         rendered_list = list(Template(str(component.get("template", [])), self.hass).async_render(variables=rendered_variables))
@@ -313,6 +326,27 @@ class Pixoo64(Entity):
                         _LOGGER.error("Template render error: %s", e)
 
             pixoo.push()
+
+    async def async_show_saved_page(self, index, expected_pages):
+        """Show a saved page now, then resume rotation after its normal duration."""
+        async with self._render_lock:
+            if self._pages != expected_pages or not self.available:
+                raise ValueError("Display is reloading or unavailable")
+            page = self._pages[index]
+            try:
+                duration = float(Template(str(page.get("duration", self._scan_interval.total_seconds())), self.hass).async_render())
+                if not math.isfinite(duration) or duration <= 0:
+                    raise ValueError("Invalid duration")
+            except (TemplateError, ValueError, TypeError):
+                duration = self._scan_interval.total_seconds()
+            # Render before cancelling the existing timer, so a failed preview does not
+            # interrupt the rotation. The lock prevents concurrent rotation rendering.
+            await self.hass.async_add_executor_job(self._render_page, page)
+            self.cancel_update_task()
+            self._current_page_index = index
+            self.page = page
+            self.schedule_update_ha_state()
+            await self.async_schedule_next_page(duration)
 
     # Service to show a message.
     async def async_show_message(self, page_data: dict, duration: int = -1):
@@ -325,10 +359,11 @@ class Pixoo64(Entity):
         def draw():
             self._render_page(page_data)
 
-        await self.hass.async_add_executor_job(draw)
-        if self._update_task:
-            self.cancel_update_task()
-            await self.async_schedule_next_page(duration.total_seconds())
+        async with self._render_lock:
+            await self.hass.async_add_executor_job(draw)
+            if self._update_task:
+                self.cancel_update_task()
+                await self.async_schedule_next_page(duration.total_seconds())
 
     # Service to play the buzzer
     async def async_play_buzzer(self, buzz_cycle_time_millis: int = 500, idle_cycle_time_millis: int = 500, total_time: int = 3000):
@@ -347,7 +382,8 @@ class Pixoo64(Entity):
         def update_current_page():
             self._render_page(self.page)
 
-        await self.hass.async_add_executor_job(update_current_page)
+        async with self._render_lock:
+            await self.hass.async_add_executor_job(update_current_page)
 
     def cancel_update_task(self):
         if self._update_task:

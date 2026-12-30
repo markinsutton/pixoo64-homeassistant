@@ -2,7 +2,7 @@
 
 These tests mock Home Assistant and the physical display; they do not require a Pixoo.
 """
-from datetime import timedelta
+import asyncio
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, call, patch
@@ -11,6 +11,46 @@ from custom_components.divoom_pixoo import sensor
 
 
 class TestPixooSensorRecovery(IsolatedAsyncioTestCase):
+    @staticmethod
+    def make_entity(hass, entry):
+        # Exercise the real entity initializer (including its render lock), but
+        # mock scheduling, state publication, and the physical display.
+        entity = sensor.Pixoo64(
+            pixoo=SimpleNamespace(address="test"), config_entry=entry
+        )
+        entity.hass = hass
+        entity.async_schedule_next_page = AsyncMock()
+        entity.schedule_update_ha_state = Mock()
+        entity._render_page = Mock()
+        return entity
+
+    async def test_rotation_serializes_render_requests(self):
+        entry = SimpleNamespace(
+            entry_id="test", options={"pages_data": [], "scan_interval": 30}
+        )
+        entity = self.make_entity(SimpleNamespace(), entry)
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def render():
+            started.set()
+            await release.wait()
+
+        entity._async_next_page_locked = AsyncMock(side_effect=render)
+        first = asyncio.create_task(entity._async_next_page())
+        second = None
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1)
+            second = asyncio.create_task(entity._async_next_page())
+            await asyncio.sleep(0)
+            self.assertEqual(entity._async_next_page_locked.await_count, 1)
+        finally:
+            release.set()
+            await first
+            if second is not None:
+                await second
+        self.assertEqual(entity._async_next_page_locked.await_count, 2)
+
     async def test_services_registered_before_adding_entity(self):
         pixoo = Mock()
         entry = SimpleNamespace(entry_id="test")
@@ -56,24 +96,19 @@ class TestPixooSensorRecovery(IsolatedAsyncioTestCase):
         )
         pages = [{"page_type": "clock", "id": 1, "enabled": False},
                  {"page_type": "clock", "id": 2, "enabled": False}]
-        entity = SimpleNamespace(
-            hass=hass, _config_entry=entry, _pages=pages,
-            _pixoo=SimpleNamespace(address="test"),
-            _scan_interval=timedelta(seconds=30), _current_page_index=-1,
-            async_schedule_next_page=AsyncMock(),
-            schedule_update_ha_state=Mock(), _render_page=Mock(),
-        )
+        entry.options = {"pages_data": pages, "scan_interval": 30}
+        entity = self.make_entity(hass, entry)
 
         def fake_template(value, hass):
             return SimpleNamespace(async_render=lambda: value)
 
         with patch.object(sensor, "Template", side_effect=fake_template):
-            await sensor.Pixoo64._async_next_page(entity)
+            await entity._async_next_page()
             entity.async_schedule_next_page.assert_awaited_once_with(30)
             hass.async_add_executor_job.assert_not_awaited()
 
             pages[1]["enabled"] = True
-            await sensor.Pixoo64._async_next_page(entity)
+            await entity._async_next_page()
 
         self.assertEqual(entity.async_schedule_next_page.await_args_list,
                          [call(30), call(30)])
@@ -92,19 +127,17 @@ class TestPixooSensorRecovery(IsolatedAsyncioTestCase):
                     async_add_executor_job=AsyncMock(),
                 )
                 page = {"page_type": "clock", "id": 1, "duration": configured}
-                entity = SimpleNamespace(
-                    hass=hass, _config_entry=SimpleNamespace(entry_id="test"),
-                    _pages=[page], _pixoo=SimpleNamespace(address="test"),
-                    _scan_interval=timedelta(seconds=30), _current_page_index=-1,
-                    async_schedule_next_page=AsyncMock(),
-                    schedule_update_ha_state=Mock(), _render_page=Mock(),
+                entry = SimpleNamespace(
+                    entry_id="test",
+                    options={"pages_data": [page], "scan_interval": 30},
                 )
+                entity = self.make_entity(hass, entry)
 
                 def fake_template(value, hass):
                     return SimpleNamespace(async_render=lambda: value)
 
                 with patch.object(sensor, "Template", side_effect=fake_template):
-                    await sensor.Pixoo64._async_next_page(entity)
+                    await entity._async_next_page()
 
                 entity.async_schedule_next_page.assert_awaited_once_with(expected)
                 hass.async_add_executor_job.assert_awaited_once_with(entity._render_page, page)
