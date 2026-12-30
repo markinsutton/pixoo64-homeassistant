@@ -1,13 +1,31 @@
 from homeassistant.helpers.template import Template
 from homeassistant.exceptions import TemplateError
 import logging
+from functools import lru_cache
+import math
+from pathlib import Path
 
 _LOGGER = logging.getLogger(__name__)
 
+@lru_cache(maxsize=1)
+def _warn_unconfigured():
+    _LOGGER.warning("Solar page contains missing readings or example sensor IDs. Configure it in the graphical editor or disable the page.")
+
+
+@lru_cache(maxsize=32)
+def _warn_template_error(message):
+    _LOGGER.warning("Solar template could not render: %s", message)
+
+
 def solar(pixoo, hass, page_data, FONT_PICO_8, FONT_GICKO):
     pixoo.clear()
-    for key in page_data.keys():  # Convert all values to strings. Avoids problems.
-        page_data[key] = str(page_data[key])
+    fields = ('power', 'storage', 'discharge', 'powerhousetotal', 'vomNetz', 'time')
+    if any(page_data.get(key) is None or not str(page_data.get(key, '')).strip()
+           or 'sensor.your_sensor' in str(page_data.get(key, '')).lower()
+           for key in fields):
+        _warn_unconfigured()
+        return
+    page_data = {key: str(value) for key, value in page_data.items()}
 
     try:
         rendered_power = float(Template(page_data['power'], hass).async_render())
@@ -16,11 +34,17 @@ def solar(pixoo, hass, page_data, FONT_PICO_8, FONT_GICKO):
         rendered_powerhousetotal = float(Template(page_data['powerhousetotal'], hass).async_render())
         rendered_vomNetz = float(Template(page_data['vomNetz'], hass).async_render())
         rendered_time = str(Template(page_data['time'], hass).async_render())
+        if not all(math.isfinite(value) for value in (rendered_power, rendered_storage,
+                   rendered_discharge, rendered_powerhousetotal, rendered_vomNetz)):
+            raise ValueError("Non-finite solar reading")
     except TemplateError as e:
-        _LOGGER.error("Template render error: %s", e)
+        _warn_template_error(str(e))
+        return
+    except (ValueError, TypeError, KeyError) as e:
+        _LOGGER.debug("Solar reading unavailable: %s", e)
         return  # Stop execution if there is a template error
 
-    image_folder = "/config/custom_components/divoom_pixoo/img/"
+    image_folder = str(Path(__file__).resolve().parent.parent / "img") + "/"
 
     battery_images = [
         (image_folder + "akku80-100.png", 80),

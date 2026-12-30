@@ -9,6 +9,8 @@ import math
 MAX_PAGES = 64
 MAX_COMPONENTS = 100
 MAX_BYTES = 512 * 1024
+SOLAR_FIELDS = ('power', 'storage', 'discharge', 'powerhousetotal', 'vomNetz', 'time')
+PAGE_SETTINGS = {'name', 'enabled', 'duration'}
 
 
 def revision(options):
@@ -59,17 +61,49 @@ def validate_pages(pages, previous):
         ):
             continue
         kind = str(page.get("page_type", "")).lower()
-        if kind not in ("components", "custom", "clock"):
-            raise ValueError("Advanced page types can be preserved, reordered or removed, not edited.")
+        advanced = kind not in ("components", "custom", "clock", "pv")
+        if advanced:
+            # Permit metadata edits only on an existing advanced page.
+            def body(obj):
+                return {k: v for k, v in obj.items() if k not in PAGE_SETTINGS}
+            if not any(body(page) == body(old) for old in previous if isinstance(old, dict)):
+                raise ValueError("Advanced page content must remain unchanged.")
         duration = page.get("duration")
         if duration is not None and not (
             _integer(duration, 1, 9999)
-            or isinstance(duration, str) and duration.strip().startswith("{{")
+            or isinstance(duration, str) and ("{{" in duration or "{%" in duration)
+            or any(isinstance(old, dict) and old.get("duration") == duration and
+                   str(old.get("page_type", "")).lower() == kind for old in previous)
         ):
             raise ValueError("Duration must be 1–9999 seconds or a template.")
         enabled = page.get("enabled", True)
         if type(enabled) is not bool and not isinstance(enabled, str):
             raise ValueError("Enabled must be a Boolean or template.")
+        if advanced:
+            continue
+        if kind == "pv":
+            # Unknown legacy keys can remain, but cannot be newly added or edited.
+            def extra(obj):
+                return {k: v for k, v in obj.items()
+                        if k not in PAGE_SETTINGS and k not in SOLAR_FIELDS and k != "page_type"}
+            if extra(page) and not any(
+                str(old.get("page_type", "")).lower() == "pv" and extra(old) == extra(page)
+                for old in previous if isinstance(old, dict)
+            ):
+                raise ValueError("Unknown solar page fields must remain unchanged.")
+            for key in SOLAR_FIELDS:
+                value = page.get(key, "")
+                if type(value) in (int, float) and math.isfinite(value):
+                    continue
+                if not isinstance(value, str) or len(value) > 1024:
+                    raise ValueError(f"Invalid solar page field: {key}.")
+            if (str(enabled).lower() in ("true", "yes", "1", "on") or
+                isinstance(enabled, str) and ("{{" in enabled or "{%" in enabled)) and any(
+                not str(page.get(key, "")).strip() or "sensor.your_sensor" in str(page.get(key, "")).lower()
+                for key in SOLAR_FIELDS
+            ):
+                raise ValueError("Configure all solar readings and replace example sensor IDs, or disable the solar page.")
+            continue
         if kind == "clock":
             clock_id = page.get("id")
             if not (_integer(clock_id, 0, 999999999) or isinstance(clock_id, str)):

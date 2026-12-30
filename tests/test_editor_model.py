@@ -47,3 +47,64 @@ def test_invalid_page_limit_and_duration():
         validate_pages([{"page_type": "clock", "id": 1}] * 65, [])
     with pytest.raises(ValueError):
         validate_pages([{"page_type": "clock", "id": 1, "duration": 0}], [])
+
+
+def test_advanced_metadata_controls_preserve_content():
+    old = {"page_type": "weather", "duration": 2.5, "enabled": "{{ true }}",
+           "weather_entity": "weather.home"}
+    validate_pages([{**old, "enabled": False}], [old])
+    validate_pages([{**old, "duration": 20}], [old])
+    with pytest.raises(ValueError, match="Advanced page content"):
+        validate_pages([{**old, "weather_entity": "weather.other"}], [old])
+
+
+SOLAR = {"page_type": "PV", "power": 0, "storage": 50, "discharge": -1,
+         "powerhousetotal": "{{ states('sensor.house_power') }}", "vomNetz": 0,
+         "time": "{{ now().strftime('%H:%M') }}"}
+
+
+def test_solar_page_configuration_and_validation():
+    validate_pages([SOLAR], [])
+    placeholder = {**SOLAR, "power": "{{ states('sensor.YOUR_SENSOR') }}"}
+    validate_pages([placeholder], [placeholder])
+    validate_pages([{**placeholder, "enabled": False}], [placeholder])
+    with pytest.raises(ValueError, match="Configure all solar readings"):
+        validate_pages([placeholder], [])
+    with pytest.raises(ValueError, match="Configure all solar readings"):
+        validate_pages([{**placeholder, "enabled": True}], [{**placeholder, "enabled": False}])
+    with pytest.raises(ValueError, match="Configure all solar readings"):
+        validate_pages([{**SOLAR, "storage": ""}], [])
+    with pytest.raises(ValueError, match="Unknown solar page fields"):
+        validate_pages([{**SOLAR, "extra": 42}], [])
+    validate_pages([{**SOLAR, "enabled": False, "extra": 42}], [{**SOLAR, "extra": 42}])
+
+
+def test_solar_placeholder_does_not_render_or_mutate(caplog):
+    from unittest.mock import Mock, patch
+    from custom_components.divoom_pixoo.pages.solar import solar, _warn_unconfigured
+    page = {**SOLAR, "power": "{{ states('sensor.YOUR_SENSOR') }}"}
+    original = page.copy()
+    device = Mock()
+    _warn_unconfigured.cache_clear()
+    try:
+        with patch("custom_components.divoom_pixoo.pages.solar.Template") as template:
+            solar(device, None, page, None, None)
+            solar(device, None, page, None, None)
+            template.assert_not_called()
+        assert page == original
+        assert caplog.text.count("Solar page contains missing readings") == 1
+        device.draw_text.assert_not_called()
+    finally:
+        _warn_unconfigured.cache_clear()
+
+
+def test_unavailable_solar_reading_does_not_crash_or_mutate():
+    from unittest.mock import Mock, patch
+    from custom_components.divoom_pixoo.pages.solar import solar
+    page = SOLAR.copy()
+    device = Mock()
+    with patch("custom_components.divoom_pixoo.pages.solar.Template") as template:
+        template.return_value.async_render.return_value = "unavailable"
+        solar(device, None, page, None, None)
+    assert page == SOLAR
+    device.draw_text.assert_not_called()
