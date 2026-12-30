@@ -15,7 +15,11 @@ const editable = c => pair(c?.position,0,63) && (embedded(c) || rgb(c?.color) &&
   (c.type === 'text' && typeof c.content === 'string' ||
    sized(c) && pair(c.size,1,64) && c.position.every((v,i)=>v+c.size[i]<=64) &&
    (c.filled === undefined || typeof c.filled === 'boolean')));
-const pageLabel = (p,i) => `${i+1}. ${p?.name || (clock(p) ? 'Clock' : graphic(p) ? 'Graphic' : p?.page_type || 'Unknown')}`;
+const solar = p => String(p?.page_type).toLowerCase() === 'pv';
+const templated = v => typeof v==='string' && /\{[{%]/.test(v);
+const disabled = p => p?.enabled!==undefined && !templated(p.enabled) && !['true','yes','1','on'].includes(String(p.enabled).toLowerCase());
+const solarFields = [['power','Solar generation'],['storage','Battery charge (%)'],['discharge','Battery power'],['powerhousetotal','House consumption'],['vomNetz','Grid power'],['time','Time']];
+const pageLabel = (p,i) => `${i+1}. ${p?.name || (clock(p) ? 'Clock' : graphic(p) ? 'Graphic' : solar(p) ? 'Solar' : p?.page_type || 'Unknown')}${disabled(p)?' (disabled)':''}`;
 const make = (tag, text, cls) => { const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls; return n; };
 
 class PixooEnhancedEditor extends HTMLElement {
@@ -52,7 +56,7 @@ class PixooEnhancedEditor extends HTMLElement {
       <div class="header"><ha-menu-button id="menu"></ha-menu-button><h1>Pixoo Editor</h1><select id="devices" aria-label="Pixoo device"></select><button class="primary" id="save">Save</button></div>
       <main class="wrap">
         <section class="card"><h2>Pages</h2><div class="stack" id="pages"></div>
-          <div class="row section"><button id="addGraphic">+ Graphic</button><button id="addClock">+ Clock</button></div>
+          <div class="row section"><button id="addGraphic">+ Graphic</button><button id="addClock">+ Clock</button><button id="addSolar">+ Solar</button></div>
           <div class="row" style="margin-top:8px"><button id="upPage" title="Move page up">↑</button><button id="downPage" title="Move page down">↓</button><button id="deletePage">Remove</button><button id="duplicatePage">Duplicate</button></div>
           <div class="row section"><button id="undo">Undo</button><button id="redo">Redo</button></div>
           <div class="row"><button id="importPages">Import JSON</button><button id="exportPages">Export JSON</button></div>
@@ -81,6 +85,7 @@ class PixooEnhancedEditor extends HTMLElement {
     click('reload',()=>{if(!this.dirty||confirm('Discard unsaved display edits?'))this.load();});
     click('addGraphic',()=>this.addPage({page_type:'components',duration:15,enabled:true,components:[]}));
     click('addClock',()=>this.addPage({page_type:'clock',id:182,duration:15,enabled:true}));
+    click('addSolar',()=>this.addPage({page_type:'PV',enabled:false,duration:15,power:'',storage:'',discharge:'',powerhousetotal:'',vomNetz:'',time:"{{ now().strftime('%H:%M') }}"}));
     click('upPage',()=>this.movePage(-1)); click('downPage',()=>this.movePage(1));
     click('deletePage',()=>{if(this.page&&confirm('Remove this page from the draft?')){this.pages.splice(this.pageIndex,1);this.pageIndex=Math.max(0,this.pageIndex-1);this.componentIndex=-1;this.changed();this.render();}});
     click('addText',()=>this.addComponent({type:'text',content:'Hello',font:'PICO_8',position:[4,8],color:[255,255,255]}));
@@ -106,9 +111,10 @@ class PixooEnhancedEditor extends HTMLElement {
     this.shadowRoot.querySelector('.wrap').inert=this.busy;
     this.$('save').disabled=!this.ready||!this.dirty;
     this.$('reload').disabled=this.busy;
-    for(const id of ['addGraphic','addClock','devices'])this.$(id).disabled=!this.ready;
+    for(const id of ['addGraphic','addClock','addSolar','devices'])this.$(id).disabled=!this.ready;
     this.$('addGraphic').disabled=!this.ready||this.pages.length>=64;
     this.$('addClock').disabled=this.$('addGraphic').disabled;
+    this.$('addSolar').disabled=this.$('addGraphic').disabled;
     this.$('deletePage').disabled=!this.ready||!this.page;
     this.$('upPage').disabled=!this.ready||this.pageIndex<=0;
     this.$('downPage').disabled=!this.ready||this.pageIndex>=this.pages.length-1;
@@ -166,21 +172,44 @@ class PixooEnhancedEditor extends HTMLElement {
   render(){
     const pages=this.$('pages');pages.replaceChildren();
     this.pages.forEach((p,i)=>{const b=make('button',pageLabel(p,i),'item'+(i===this.pageIndex?' active':''));b.addEventListener('click',()=>{this.pageIndex=i;this.componentIndex=-1;this.render();});pages.append(b);});
-    if(!this.pages.length)pages.append(make('p','No pages yet. Add a clock or graphic.','muted'));
+    if(!this.pages.length)pages.append(make('p','No pages yet. Add a graphic, clock or solar page.','muted'));
     this.renderSettings();this.renderElements();this.buttons();this.draw();
   }
   renderSettings(){
     const el=this.$('pageSettings');el.replaceChildren();const p=this.page;if(!p)return;
     this.field(el,'Page name',p.name||'','text',v=>{p.name=v;this.changed();this.$('pages').children[this.pageIndex].textContent=pageLabel(p,this.pageIndex);},{maxLength:80,placeholder:'Optional name'});
-    if(!graphic(p)&&!clock(p)){el.append(make('p','Advanced page preserved as-is. Use the integration options to edit its YAML.','muted'));return;}
-    if(typeof p.enabled==='string'&&p.enabled.trim().startsWith('{{'))el.append(make('p','Existing enable template preserved.','muted'));
-    else this.field(el,'Enabled',p.enabled===undefined||['true','yes','1','on'].includes(String(p.enabled).toLowerCase()),'checkbox',v=>{p.enabled=v;this.changed();});
-    if(typeof p.duration==='string'&&p.duration.trim().startsWith('{{'))el.append(make('p','Existing duration template preserved.','muted'));
+    const changed=()=>{this.changed();this.$('pages').children[this.pageIndex].textContent=pageLabel(p,this.pageIndex);};
+    if(templated(p.enabled)){
+      el.append(make('p','Existing enable template preserved.','muted'));
+      const off=make('button','Disable page');off.onclick=()=>{if(confirm('Replace the enable template with a disabled setting? You can undo this before saving.')){p.enabled=false;changed();this.renderSettings();}};el.append(off);
+    }else this.field(el,'Enabled',!disabled(p),'checkbox',v=>{p.enabled=v;changed();this.renderSettings();});
+    if(templated(p.duration))el.append(make('p','Existing duration template preserved.','muted'));
     else this.field(el,'Duration (seconds)',p.duration??this.entry?.scan_interval??15,'number',(v,n)=>{p.duration=Math.round(clamp(v,1,9999));n.value=p.duration;this.changed();},{min:1,max:9999,step:1});
+    if(solar(p)){
+      const warning=make('p','','muted');warning.setAttribute('role','status');el.append(warning);
+      const refresh=()=>{const missing=solarFields.filter(([k])=>!String(p[k]??'').trim()||/sensor\.your_sensor/i.test(String(p[k]))).map(([,label])=>label);warning.textContent=missing.length?'Configure: '+missing.join(', ')+'. Keep this page disabled until ready.':disabled(p)?'Page is disabled. Enable it when ready.':'Solar readings configured; verify units and values on the display.';};
+      for(const [key,label] of solarFields){
+        const input=this.field(el,label,p[key]??'','text',v=>{p[key]=v;this.changed();refresh();},{maxLength:1024});
+        this.entityPicker(el,'solar-'+key,id=>{p[key]="{{ states('"+id+"') }}";input.value=p[key];this.changed();refresh();},key!=='time');
+      }
+      refresh();return;
+    }
+    if(!graphic(p)&&!clock(p)){el.append(make('p','Advanced page content preserved. Use integration options to edit its YAML.','muted'));return;}
     if(clock(p)){
-      if(typeof p.id==='string'&&p.id.trim().startsWith('{{'))el.append(make('p','Existing clock template preserved.','muted'));
+      if(templated(p.id))el.append(make('p','Existing clock template preserved.','muted'));
       else this.field(el,'Clock ID',p.id??182,'number',(v,n)=>{p.id=Math.round(clamp(v,0,999999999));n.value=p.id;this.changed();},{min:0,max:999999999,step:1});
     }
+  }
+  entityPicker(parent,key,onSelect,numeric=false){
+    const row=make('div',undefined,'row'),input=make('input'),list=make('datalist'),button=make('button','Use entity');
+    input.placeholder='Search entity ID';input.setAttribute('aria-label','Entity ID');list.id='pixoo-entities-'+key;input.setAttribute('list',list.id);
+    const states=this._hass?.states||{};
+    for(const id of Object.keys(states).sort()){
+      if(numeric&&!/^(sensor|input_number|number)\./.test(id)&&!Number.isFinite(Number(states[id].state)))continue;
+      const option=make('option');option.value=id;option.label=states[id].attributes?.friendly_name||id;list.append(option);
+    }
+    button.onclick=()=>{const id=input.value.trim();if(!/^[a-z0-9_]+\.[a-z0-9_]+$/.test(id)||!Object.hasOwn(states,id)){input.setCustomValidity('Choose an existing Home Assistant entity.');input.reportValidity();return;}input.setCustomValidity('');onSelect(id);};
+    input.oninput=()=>input.setCustomValidity('');row.append(input,list,button);parent.append(row);
   }
   renderElements(){
     const el=this.$('elements');const props=this.$('properties');el.replaceChildren();props.replaceChildren();
@@ -190,7 +219,7 @@ class PixooEnhancedEditor extends HTMLElement {
     const actions=make('div',undefined,'row');const remove=make('button','Remove element');remove.onclick=()=>{this.page.components.splice(this.componentIndex,1);this.componentIndex=-1;this.changed();this.renderElements();};actions.append(remove);
     const move=(delta)=>{const a=this.page.components,i=this.componentIndex,n=i+delta;if(n<0||n>=a.length)return;[a[n],a[i]]=[a[i],a[n]];this.componentIndex=n;this.changed();this.renderElements();};
     const up=make('button','↑ Layer');up.onclick=()=>move(-1);up.disabled=this.componentIndex===0;
-    const down=make('button','↓ Layer');down.onclick=()=>move(1);down.disabled=this.componentIndex===this.page.components.length-1;actions.append(up,down);props.append(actions);
+    const down=make('button','↓ Layer');down.onclick=()=>move(1);down.disabled=this.componentIndex===this.page.components.length-1;actions.append(up,down);const duplicate=make('button','Duplicate element');duplicate.disabled=this.page.components.length>=100;duplicate.onclick=()=>{this.page.components.splice(this.componentIndex+1,0,clone(c));this.componentIndex++;this.changed();this.renderElements();};actions.append(duplicate);props.append(actions);
     if(!editable(c)){props.append(make('p','Advanced or templated component preserved. Edit its full configuration in integration options.','muted'));return;}
     const xy=make('div',undefined,'cols');props.append(xy);
     for(let i=0;i<2;i++)this.field(xy,i===0?'X':'Y',c.position[i],'number',(v,n)=>{c.position[i]=Math.round(clamp(v,0,sized(c)?64-c.size[i]:63));n.value=c.position[i];this.changed();},{min:0,max:63,step:1}).dataset.axis=i;
@@ -207,7 +236,8 @@ class PixooEnhancedEditor extends HTMLElement {
       for(let i=0;i<2;i++)this.field(wh,i===0?'Width':'Height',c.size[i],'number',(v,n)=>{c.size[i]=Math.round(clamp(v,1,64-c.position[i]));n.value=c.size[i];this.changed();},{min:1,max:64,step:1});
       if(widget(c)){
         this.field(props,'Background',hex(c.background),'color',v=>{c.background=fromHex(v);this.changed();});
-        this.field(props,'Value or HA template',c.value??0,'text',v=>{c.value=v.trim().startsWith('{{')?v:Number(v);this.changed();},{maxLength:1024});
+        const valueInput=this.field(props,'Value or HA template',c.value??0,'text',v=>{c.value=v.trim()!==''&&Number.isFinite(Number(v))?Number(v):v;this.changed();},{maxLength:1024});
+        this.entityPicker(props,'widget',id=>{c.value="{{ states('"+id+"') }}";valueInput.value=c.value;this.changed();},true);
         for(const k of ['min','max'])this.field(props,k==='min'?'Minimum':'Maximum',c[k]??(k==='min'?0:100),'number',v=>{c[k]=v;this.changed();});
       }else this.field(props,'Filled',c.filled!==false,'checkbox',v=>{c.filled=v;this.changed();});
     }
