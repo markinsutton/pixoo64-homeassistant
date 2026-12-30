@@ -1,10 +1,11 @@
 """Check the editor API guards and options updates using stub HA connections."""
+import asyncio
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from homeassistant.exceptions import Unauthorized
-from custom_components.divoom_pixoo.editor import ws_list, ws_save
+from custom_components.divoom_pixoo.editor import async_setup_editor, ws_list, ws_save
 from custom_components.divoom_pixoo.editor_model import revision
 
 OPTIONS = {"ip_address": "example.invalid", "scan_interval": 15,
@@ -65,3 +66,17 @@ def test_non_admin_cannot_save_or_list():
     with pytest.raises(Unauthorized):
         ws_list(hass, connection, {"id": 1})
     hass.config_entries.async_update_entry.assert_not_called()
+
+
+def test_editor_registers_settings_panel_without_sidebar():
+    hass = Mock()
+    hass.http = SimpleNamespace(register_static_path=Mock())
+    with patch("custom_components.divoom_pixoo.editor.panel_custom.async_register_panel", new_callable=AsyncMock) as panel, \
+         patch("custom_components.divoom_pixoo.editor.websocket_api.async_register_command"):
+        asyncio.run(async_setup_editor(hass))
+    kwargs = panel.call_args.kwargs
+    assert kwargs.get("sidebar_title") is None
+    assert kwargs.get("sidebar_icon") is None
+    assert kwargs["config_panel_domain"] == "divoom_pixoo"
+    assert kwargs["require_admin"] is True
+    assert kwargs["frontend_url_path"] == "pixoo-editor"

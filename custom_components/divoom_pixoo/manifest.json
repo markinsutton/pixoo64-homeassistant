@@ -10,9 +10,9 @@
     "panel_custom",
     "websocket_api"
   ],
-  "documentation": "https://github.com/markinsutton/pixoo-homeassistant/blob/main/README.md",
+  "documentation": "https://github.com/markinsutton/pixoo64-homeassistant/blob/main/README.md",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/markinsutton/pixoo-homeassistant/issues",
+  "issue_tracker": "https://github.com/markinsutton/pixoo64-homeassistant/issues",
   "requirements": [],
-  "version": "1.25.0-beta.2"
+  "version": "1.25.0-beta.3"
 }
