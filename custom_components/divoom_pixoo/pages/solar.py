@@ -17,33 +17,46 @@ def _warn_template_error(message):
     _LOGGER.warning("Solar template could not render: %s", message)
 
 
-def solar(pixoo, hass, page_data, FONT_PICO_8, FONT_GICKO):
-    pixoo.clear()
-    fields = ('power', 'storage', 'discharge', 'powerhousetotal', 'vomNetz', 'time')
+SOLAR_FIELDS = ('power', 'storage', 'discharge', 'powerhousetotal', 'vomNetz', 'time')
+
+
+class UnconfiguredSolar(ValueError):
+    """Missing or example solar readings."""
+
+
+def resolve_solar(hass, page_data):
+    """Resolve templates on the Home Assistant event loop."""
     if any(page_data.get(key) is None or not str(page_data.get(key, '')).strip()
            or 'sensor.your_sensor' in str(page_data.get(key, '')).lower()
-           for key in fields):
+           for key in SOLAR_FIELDS):
+        raise UnconfiguredSolar("Configure all solar readings and replace example sensors.")
+    readings = [float(Template(str(page_data[key]), hass).async_render())
+                for key in SOLAR_FIELDS[:-1]]
+    if not all(math.isfinite(value) for value in readings):
+        raise ValueError("Non-finite solar reading")
+    return (*readings, str(Template(str(page_data['time']), hass).async_render()))
+
+
+def solar(pixoo, hass, page_data, FONT_PICO_8, FONT_GICKO):
+    pixoo.clear()
+    try:
+        readings = resolve_solar(hass, page_data)
+    except UnconfiguredSolar:
         _warn_unconfigured()
         return
-    page_data = {key: str(value) for key, value in page_data.items()}
-
-    try:
-        rendered_power = float(Template(page_data['power'], hass).async_render())
-        rendered_storage = float(Template(page_data['storage'], hass).async_render())
-        rendered_discharge = float(Template(page_data['discharge'], hass).async_render())
-        rendered_powerhousetotal = float(Template(page_data['powerhousetotal'], hass).async_render())
-        rendered_vomNetz = float(Template(page_data['vomNetz'], hass).async_render())
-        rendered_time = str(Template(page_data['time'], hass).async_render())
-        if not all(math.isfinite(value) for value in (rendered_power, rendered_storage,
-                   rendered_discharge, rendered_powerhousetotal, rendered_vomNetz)):
-            raise ValueError("Non-finite solar reading")
     except TemplateError as e:
         _warn_template_error(str(e))
         return
     except (ValueError, TypeError, KeyError) as e:
         _LOGGER.debug("Solar reading unavailable: %s", e)
-        return  # Stop execution if there is a template error
+        return
+    draw_solar(pixoo, readings, FONT_PICO_8, FONT_GICKO)
 
+
+def draw_solar(pixoo, readings, FONT_PICO_8, FONT_GICKO):
+    """Shared display and offline preview layout; only reads bundled images."""
+    (rendered_power, rendered_storage, rendered_discharge, rendered_powerhousetotal,
+     rendered_vomNetz, rendered_time) = readings
     image_folder = str(Path(__file__).resolve().parent.parent / "img") + "/"
 
     battery_images = [
@@ -89,3 +102,4 @@ def solar(pixoo, hass, page_data, FONT_PICO_8, FONT_GICKO):
 
     pixoo.draw_image(image_folder + "industry.png", (2, 49))
     pixoo.draw_text(f'{rendered_vomNetz}', (17, 56), grey, FONT_GICKO)
+

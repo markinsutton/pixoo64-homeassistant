@@ -113,3 +113,27 @@ def test_show_saved_page_resumes_rotation_and_updates_index():
             await sensor.async_show_saved_page(0, [])
 
     asyncio.run(exercise())
+
+
+def test_solar_preview_uses_shared_layout_without_network():
+    from custom_components.divoom_pixoo.editor_preview import render_solar_preview
+    from custom_components.divoom_pixoo.pages.solar import draw_solar
+    readings = (125.0, 70.0, -10.0, 400.0, 275.0, "12:34")
+    fonts = FontManager()
+    expected = PreviewCanvas()
+    draw_solar(expected, readings, fonts.get_font("PICO_8"), fonts.get_font("GICKO"))
+    with patch.object(Pixoo, "__init__", side_effect=AssertionError("Network device constructed")):
+        data, warnings = render_solar_preview(readings, fonts)
+    assert not warnings
+    assert base64.b64decode(data) == expected.rgb_bytes()
+    assert any(expected.rgb_bytes())
+
+
+def test_solar_preview_handles_incomplete_readings_without_fabricating_values():
+    from custom_components.divoom_pixoo.editor_preview import resolve_solar_preview, render_solar_preview
+    readings, warnings = resolve_solar_preview(None, {"page_type": "PV", "power": ""})
+    assert readings is None
+    assert warnings
+    data, draw_warnings = render_solar_preview(readings, FontManager())
+    assert not draw_warnings
+    assert base64.b64decode(data) == bytes(64 * 64 * 3)

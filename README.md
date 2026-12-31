@@ -48,13 +48,13 @@ Use only one installation source for the `divoom_pixoo` domain. Do not install b
 - Publish versioned GitHub releases with release notes and rollback guidance; retain upstream attribution and the licence.
 - Keep household-specific configurations, IP addresses, credentials and private sensor data out of this public repository.
 
-## Graphical page editor (beta 4)
+## Graphical page editor (beta 5)
 
 After installing the beta and restarting Home Assistant, administrators can open the graphical editor from the Divoom Pixoo integration in **Settings → Devices & services** (or visit `/pixoo-editor` directly). The editor does not add a sidebar item. Select a configured display, then create, name, duplicate and reorder pages, adjust duration, and edit text, rectangles, local images, progress bars and semicircular gauges. Graphic previews use the device's actual font renderer and live Home Assistant templates; no preview traffic is sent to the physical display. Built-in clocks are illustrative and advanced or external image elements may be omitted from the preview.
 
 Import images locally (converted to embedded PNGs at up to 64 × 64 pixels); set widget values to a number or a Home Assistant template, with minimum/maximum and colours. A pixel grid, text alignment, undo/redo and JSON design import/export support editing. Imported advanced components must already be part of the current saved configuration. Changes remain local until **Save** is pressed. Saving updates only page options and checks for conflicting edits. **Show saved page** sends the selected saved page to the display and returns to normal rotation afterward; save changes first.
 
-Beta 4 adds page enable/disable and duration controls for existing advanced pages, solar page configuration with entity selectors, an entity selector for gauges and progress bars, and element duplication. Newly added solar pages start disabled. Configure all readings before enabling them. The solar layout is not yet included in the graphical preview. Existing integration YAML remains supported. Beta 4 is a development prerelease until both automated checks and live-device testing pass.
+Beta 4 adds page enable/disable and duration controls for existing advanced pages, solar page configuration with entity selectors, an entity selector for gauges and progress bars, and element duplication. Newly added solar pages start disabled. Configure all readings before enabling them. Beta 5 adds an offline solar preview using the same layout as the display, refreshed while the editor is visible (and on demand), a clean preview mode, snap-to-grid dragging, arrow-key movement (Shift for eight pixels), and canvas alignment. Text horizontal alignment uses its actual rendering anchor; text height and selection bounds are estimated. Starter layouts (time/date, energy and room status) and single graphic-page import/export are available; adding a template appends a disabled draft without replacing existing pages. Sample values must be configured before enabling. Existing integration YAML remains supported. Beta 5 is a development prerelease until both automated checks and live-device testing pass.
 
 ## Configuration
 
@@ -822,3 +822,4 @@ Use this integration at your own risk.
 
 [@SB2DD](https://github.com/SB2DD) - Thanks for the conversion to config flow and many many more<br>
 [SmartHome yourself](https://www.youtube.com/watch?v=lHtrDga7piI) - A German YouTuber who has created a video about this integration
+
