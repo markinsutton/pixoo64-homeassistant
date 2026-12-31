@@ -12,7 +12,8 @@ from homeassistant.core import callback
 
 from .const import DOMAIN, VERSION
 from .editor_model import revision, validate_pages
-from .editor_preview import resolve_preview, render_preview
+from .editor_preview import (resolve_preview, render_preview, resolve_solar_preview,
+                             render_solar_preview)
 
 PANEL_PATH = "pixoo-editor"
 MODULE_PATH = "/api/divoom_pixoo/editor.js"
@@ -101,14 +102,22 @@ async def ws_preview(hass, connection, msg):
         connection.send_error(msg["id"], "not_found", "Pixoo integration not available.")
         return
     page = msg["page"]
-    if str(page.get("page_type", "")).lower() not in ("custom", "components"):
-        connection.send_error(msg["id"], "unsupported", "Only graphic pages have an exact preview.")
+    kind = str(page.get("page_type", "")).lower()
+    if kind not in ("custom", "components", "pv"):
+        connection.send_error(msg["id"], "unsupported", "Only graphic and solar pages have an exact preview.")
         return
     try:
-        validate_pages([page], entry.options.get("pages_data", []))
-        resolved, warnings = resolve_preview(hass, page)
+        # Previewing an incomplete solar draft is safe; saving still validates enabled pages.
+        candidate = {**page, "enabled": False} if kind == "pv" else page
+        validate_pages([candidate], entry.options.get("pages_data", []))
         fonts = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("font_manager")
-        pixels, draw_warnings = await hass.async_add_executor_job(render_preview, resolved, fonts)
+        if kind == "pv":
+            resolved, warnings = resolve_solar_preview(hass, page)
+            renderer = render_solar_preview
+        else:
+            resolved, warnings = resolve_preview(hass, page)
+            renderer = render_preview
+        pixels, draw_warnings = await hass.async_add_executor_job(renderer, resolved, fonts)
     except (ValueError, TypeError, KeyError, AttributeError) as err:
         connection.send_error(msg["id"], "invalid_page", str(err))
         return

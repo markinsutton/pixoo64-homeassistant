@@ -6,6 +6,7 @@ from PIL import Image
 from homeassistant.helpers.template import Template, TemplateError
 
 from .editor_widgets import draw_widget
+from .pages.solar import draw_solar, resolve_solar, UnconfiguredSolar
 from .pixoo64 import Pixoo, FontManager
 from .pixoo64._colors import render_color
 
@@ -99,3 +100,25 @@ def render_preview(components, font_manager=None):
         except (ValueError, TypeError, KeyError, OSError, AttributeError):
             warnings.append("An element could not be drawn.")
     return base64.b64encode(canvas.rgb_bytes()).decode("ascii"), list(dict.fromkeys(warnings))
+
+def resolve_solar_preview(hass, page):
+    """Report incomplete/invalid solar data without logging or inventing values."""
+    try:
+        return resolve_solar(hass, page), []
+    except UnconfiguredSolar:
+        return None, ["Configure all solar readings to preview this page."]
+    except (TemplateError, ValueError, TypeError, KeyError):
+        return None, ["A solar reading is unavailable or invalid."]
+
+
+def render_solar_preview(readings, font_manager=None):
+    """Draw the actual solar layout without touching a physical display."""
+    canvas = PreviewCanvas()
+    warnings = []
+    fonts = font_manager or FontManager.get_instance()
+    if readings is not None:
+        try:
+            draw_solar(canvas, readings, fonts.get_font("PICO_8"), fonts.get_font("GICKO"))
+        except (ValueError, TypeError, KeyError, OSError, AttributeError):
+            warnings.append("Solar layout could not be drawn.")
+    return base64.b64encode(canvas.rgb_bytes()).decode("ascii"), warnings
